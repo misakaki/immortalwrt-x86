@@ -1,51 +1,28 @@
-# ImmortalWrt x86_64 旁路由云编译仓库（支持编译前自由选插件）
+# ImmortalWrt x86_64 旁路由云编译仓库
 
-基于 **ImmortalWrt `v25.12.2`**，通过 **GitHub Actions** 自动编译适用于 `x86_64` 软路由的旁路由固件。
+基于 **ImmortalWrt `v25.12.2`**，通过 **GitHub Actions** 自动编译适用于 `x86_64` 软路由的纯净旁路由固件。
 
-## 亮点功能
+## 固件特性
 
-1. **云端预置丰富插件池**：
-   - 包含 ImmortalWrt 官方全量中文插件生态（HomeProxy、Docker、Samba4、Alist、Aria2、qBittorrent、SmartDNS、DDNS-Go、ZeroTier、Tailscale、Frp、TTYD、DiskMan 等）
-   - 额外预拉取精选第三方热门插件：**OpenClash**、**Nikki**、**PassWall 1 & 2**、**Lucky（大吉）**、**MosDNS v5**，以及 **Argon / Proton2025 / KuCat** 高颜值皮肤
-2. **编译前自由选插件**：
-   - 触发编译时只需关注 4 个精简选项：版本（`v25.12.2`）、旁路由 IP（`192.168.2.3`）、主路由网关（`192.168.2.1`）、以及是否开启 `interactive_menuconfig`（默认开启）。
-   - 开启后云端会暂停并给出一个网页/SSH 终端（`tmate`），连进去执行 `cd openwrt && make menuconfig` 即可自由勾选/取消任意插件和皮肤；如果不勾选则直接按默认配置一键编译。编译完会自动导出 `diffconfig.txt` 方便以后复用。
-3. **开箱即用旁路由预设**：
-   - 后台管理 IP：`192.168.2.3`，默认主路由网关：`192.168.2.1`（触发时可改）
-   - 自动关闭 LAN DHCPv4/DHCPv6/RA、开启 LAN 区域 IP 动态伪装（`masq=1`）
-   - 默认中文界面 + Argon 皮肤 + 自动预置最新版 Mihomo（Clash Meta）兼容版内核
+- **纯净稳定**：基于 ImmortalWrt `v25.12.2` 官方软件源，仅额外集成 **OpenClash**（并自动预置最新 Mihomo 兼容版内核）
+- **默认皮肤**：Argon（`luci-theme-argon` + `luci-app-argon-config`）+ 简体中文
+- **内置常用套件**：
+  - 基础增强：TTYD 网页终端、DiskMan 磁盘分区管理、Intel/Realtek 2.5G 网卡与虚拟化网卡驱动
+  - 文件共享与存储：Samba4、LuCI 文件管理、USB 3.0 及 ext4/exFAT/NTFS 支持
+  - 常用网络工具：DDNS（含 Cloudflare / DNSPod）、UPnP、网络唤醒 WoL、SQM 流量整形
+  - 科学上网：OpenClash（已适配 25.12 `dnsmasq-full` + `nftables/fw4`）
+- **开箱即用旁路由预设**：
+  - 管理 IP：`192.168.2.3`，默认主路由网关：`192.168.2.1`（触发编译时可修改）
+  - 自动关闭 LAN DHCPv4/DHCPv6/RA，自动开启 LAN 区域 IP 动态伪装（`masq=1`）
 
----
+## 使用步骤
 
-## 快速开始
-
-### 第 1 步：在 GitHub 新建空仓库并推送
-1. 浏览器打开 [https://github.com/new](https://github.com/new)，输入仓库名（例如 `immortalwrt-x86-bypass`），**不要勾选** Initialize README，点击 **Create repository**。
-2. 在本目录执行（把地址替换成你刚建的仓库地址）：
-   ```powershell
-   git remote add origin https://github.com/<你的用户名>/<你的仓库名>.git
-   git push -u origin main
-   ```
-
-### 第 2 步：确认 Actions 写入权限（仅首次）
-进入 GitHub 仓库：**Settings → Actions → General → Workflow permissions**，勾选 **Read and write permissions** 并保存。
-
-### 第 3 步：触发编译并在编译前自选插件
-1. 点击仓库顶部的 **Actions → Build ImmortalWrt x86_64 (Bypass Router) → Run workflow**。
-2. 按需核对参数（`gateway_ip` 改成你主路由的 IP，默认 `192.168.2.1`），点击绿色 **Run workflow**。
-3. 如果开启了 **`interactive_menuconfig`**：
-   - 等待几分钟后，点开运行中的日志，在 **Interactive plugin selection** 步骤里会看到一个 `web session` 网页链接（点开就能在浏览器里直接操作，无需装 SSH 客户端）。
-   - 在终端中输入：
-     ```bash
-     cd openwrt && make menuconfig
-     ```
-   - 进 `LuCI → 3. Applications` 勾选想要的插件，进 `LuCI → 4. Themes` 勾选想要的皮肤（空格键切换 `[*]` 选中 / `[ ]` 取消）。
-   - 按 `Tab` 选 `<Save>` 保存，再选 `<Exit>` 退出菜单。
-   - 输入 `touch /tmp/continue`（或直接 `exit`）后，云端就会立刻开始编译！
-
-### 第 4 步：下载固件并写盘
-编译完成后（约 60～90 分钟），在仓库右侧 **Releases** 下载：
-- **UEFI 启动（推荐）**：`*-generic-squashfs-combined-efi.img.gz`
-- **传统 Legacy BIOS**：`*-generic-squashfs-combined.img.gz`
-
-用 **Rufus** 或 **balenaEtcher** 写盘，启动后访问 `http://192.168.2.3` 即可。
+1. **确认 Actions 写入权限（仅首次）**
+   打开仓库 **Settings → Actions → General → Workflow permissions**，勾选 **Read and write permissions** 并保存。
+2. **触发云编译**
+   打开仓库 **Actions → Build ImmortalWrt x86_64 (Bypass Router) → Run workflow**，核对 `gateway_ip` 后直接点绿色按钮运行即可（如需在编译前用 `make menuconfig` 手动增减官方源插件，勾选 `interactive_menuconfig` 即可）。
+3. **下载写盘**
+   编译完成后在仓库右侧 **Releases** 下载：
+   - UEFI 启动（推荐）：`*-generic-squashfs-combined-efi.img.gz`
+   - 传统 BIOS 启动：`*-generic-squashfs-combined.img.gz`
+   写盘启动后访问 `http://192.168.2.3` 即可使用。

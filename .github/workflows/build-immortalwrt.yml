@@ -19,9 +19,9 @@ on:
         default: '192.168.2.1'
         type: string
       interactive_menuconfig:
-        description: '编译前开启网页/SSH终端 (make menuconfig 自由选插件)'
+        description: '编译前开启网页/SSH终端 (make menuconfig 手动选包，默认关闭直接编)'
         required: true
-        default: true
+        default: false
         type: boolean
 
 permissions:
@@ -71,11 +71,10 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Prepare cloud plugin pool & bypass router files
+      - name: Apply OpenClash & bypass router files
         env:
           LAN_IP: ${{ inputs.lan_ip }}
           GATEWAY_IP: ${{ inputs.gateway_ip }}
-          PREINSTALL_META_CORE: 'true'
         run: |
           sed -i 's/\r$//' scripts/customize.sh configs/x86_64.config
           chmod +x scripts/customize.sh
@@ -99,8 +98,8 @@ jobs:
           2. 连入后执行：
                cd openwrt && make menuconfig
           3. 常用选插件位置：
-               - LuCI -> 3. Applications   （OpenClash / Nikki / PassWall / Lucky / MosDNS / Docker / Alist 等）
-               - LuCI -> 4. Themes         （Argon / Proton2025 / KuCat / Design 等）
+               - LuCI -> 3. Applications   （ImmortalWrt 官方插件及 OpenClash）
+               - LuCI -> 4. Themes         （Argon 及官方主题）
              按空格键切换 [*] 选中 / [ ] 取消，选完后按 Tab 移到 <Save> 保存，再 <Exit> 退出。
           4. 完成后输入以下任意一条命令即可立刻开始云端编译：
                touch /tmp/continue
