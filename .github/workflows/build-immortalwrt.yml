@@ -108,8 +108,7 @@ jobs:
             luci-app-sqm luci-i18n-sqm-zh-cn \
             luci-app-openclash bash ca-bundle coreutils coreutils-nohup \
             ip-full ipset ruby ruby-yaml unzip kmod-tun kmod-inet-diag kmod-nft-tproxy \
-            qemu-ga kmod-virtio-net kmod-virtio-balloon kmod-virtio-console kmod-vmxnet3 \
-            kmod-e1000e kmod-igb kmod-igc kmod-ixgbe kmod-r8125 kmod-r8169 kmod-usb-net-rtl8152 \
+            qemu-ga \
             kmod-usb2 kmod-usb3 kmod-usb-storage kmod-usb-storage-uas \
             kmod-fs-ext4 kmod-fs-exfat kmod-fs-ntfs3 kmod-fs-vfat ntfs-3g block-mount \
             htop nano curl wget-ssl openssh-sftp-server lsblk blkid parted fdisk cfdisk resize2fs e2fsprogs ethtool iperf3"
