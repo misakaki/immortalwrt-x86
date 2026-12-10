@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       immortalwrt_ref:
-        description: 'ImmortalWrt 分支或版本标签 (如 v25.12.2 或 openwrt-25.12)'
+        description: 'ImmortalWrt 版本标签或分支 (默认 v25.12.2)'
         required: true
         default: 'v25.12.2'
         type: string
       lan_ip:
-        description: '旁路由后台管理 IP'
+        description: '旁路由管理 IP'
         required: true
         default: '192.168.2.3'
         type: string
@@ -19,40 +19,10 @@ on:
         default: '192.168.2.1'
         type: string
       interactive_menuconfig:
-        description: '【推荐】编译前暂停并开启网页/SSH终端，让你进入 make menuconfig 自由勾选任意插件'
+        description: '编译前开启网页/SSH终端 (make menuconfig 自由选插件)'
         required: true
         default: true
         type: boolean
-      preinstall_meta_core:
-        description: '预置 Mihomo (Clash Meta) 兼容版内核到固件中'
-        required: true
-        default: true
-        type: boolean
-      enable_docker:
-        description: '快捷加装：Docker + Dockerman (会自动将分区扩大到 1024MB)'
-        required: true
-        default: false
-        type: boolean
-      enable_lucky:
-        description: '快捷加装：Lucky 大吉 (反代/SSL/DDNS/STUN内网穿透)'
-        required: true
-        default: false
-        type: boolean
-      enable_passwall:
-        description: '快捷加装：PassWall (luci-app-passwall)'
-        required: true
-        default: false
-        type: boolean
-      enable_tailscale:
-        description: '快捷加装：Tailscale 内网穿透'
-        required: true
-        default: false
-        type: boolean
-      extra_packages:
-        description: '额外自选包名(空格分隔，如: luci-theme-proton2025 luci-app-nikki luci-app-mosdns)'
-        required: false
-        default: ''
-        type: string
 
 permissions:
   contents: write
@@ -105,7 +75,7 @@ jobs:
         env:
           LAN_IP: ${{ inputs.lan_ip }}
           GATEWAY_IP: ${{ inputs.gateway_ip }}
-          PREINSTALL_META_CORE: ${{ inputs.preinstall_meta_core }}
+          PREINSTALL_META_CORE: 'true'
         run: |
           sed -i 's/\r$//' scripts/customize.sh configs/x86_64.config
           chmod +x scripts/customize.sh
@@ -113,52 +83,10 @@ jobs:
           cd openwrt
           ./scripts/feeds install -a
 
-      - name: Generate base configuration & apply quick toggles
+      - name: Load base configuration
         working-directory: openwrt
-        env:
-          ENABLE_DOCKER: ${{ inputs.enable_docker }}
-          ENABLE_LUCKY: ${{ inputs.enable_lucky }}
-          ENABLE_PASSWALL: ${{ inputs.enable_passwall }}
-          ENABLE_TAILSCALE: ${{ inputs.enable_tailscale }}
-          EXTRA_PACKAGES: ${{ inputs.extra_packages }}
         run: |
           cp "${GITHUB_WORKSPACE}/configs/x86_64.config" .config
-
-          if [ "${ENABLE_DOCKER}" = "true" ]; then
-            echo ">>> 启用 Docker + Dockerman (Rootfs 扩大至 1024MB)"
-            sed -i 's/^CONFIG_TARGET_ROOTFS_PARTSIZE=.*/CONFIG_TARGET_ROOTFS_PARTSIZE=1024/' .config
-            echo "CONFIG_PACKAGE_docker=y" >> .config
-            echo "CONFIG_PACKAGE_dockerd=y" >> .config
-            echo "CONFIG_PACKAGE_docker-compose=y" >> .config
-            echo "CONFIG_PACKAGE_luci-app-dockerman=y" >> .config
-            echo "CONFIG_PACKAGE_luci-i18n-dockerman-zh-cn=y" >> .config
-          fi
-
-          if [ "${ENABLE_LUCKY}" = "true" ]; then
-            echo ">>> 启用 Lucky 大吉"
-            echo "CONFIG_PACKAGE_luci-app-lucky=y" >> .config
-            echo "CONFIG_PACKAGE_luci-i18n-lucky-zh-cn=y" >> .config
-          fi
-
-          if [ "${ENABLE_PASSWALL}" = "true" ]; then
-            echo ">>> 启用 PassWall"
-            echo "CONFIG_PACKAGE_luci-app-passwall=y" >> .config
-            echo "CONFIG_PACKAGE_luci-i18n-passwall-zh-cn=y" >> .config
-          fi
-
-          if [ "${ENABLE_TAILSCALE}" = "true" ]; then
-            echo ">>> 启用 Tailscale"
-            echo "CONFIG_PACKAGE_tailscale=y" >> .config
-            echo "CONFIG_PACKAGE_luci-app-tailscale=y" >> .config
-          fi
-
-          if [ -n "${EXTRA_PACKAGES}" ]; then
-            echo ">>> 追加自定义软件包: ${EXTRA_PACKAGES}"
-            for pkg in ${EXTRA_PACKAGES}; do
-              echo "CONFIG_PACKAGE_${pkg}=y" >> .config
-            done
-          fi
-
           make defconfig
 
       - name: Print interactive menuconfig instructions
@@ -171,8 +99,8 @@ jobs:
           2. 连入后执行：
                cd openwrt && make menuconfig
           3. 常用选插件位置：
-               - LuCI -> 3. Applications   （所有网页插件：OpenClash/Nikki/PassWall/Lucky/MosDNS/Docker/Alist等）
-               - LuCI -> 4. Themes         （所有皮肤：Argon/Proton2025/KuCat/Design等）
+               - LuCI -> 3. Applications   （OpenClash / Nikki / PassWall / Lucky / MosDNS / Docker / Alist 等）
+               - LuCI -> 4. Themes         （Argon / Proton2025 / KuCat / Design 等）
              按空格键切换 [*] 选中 / [ ] 取消，选完后按 Tab 移到 <Save> 保存，再 <Exit> 退出。
           4. 完成后输入以下任意一条命令即可立刻开始云端编译：
                touch /tmp/continue
@@ -233,9 +161,8 @@ jobs:
             - **目标平台**：`x86_64`（支持 UEFI 与传统 Legacy BIOS 引导）
             - **默认管理地址**：`http://${{ inputs.lan_ip }}`
             - **默认主路由网关**：`${{ inputs.gateway_ip }}`（LAN DHCP 已关闭，LAN 区域已开启伪装）
-            - **默认皮肤**：Argon（含 `luci-app-argon-config`）
-            - **预置 Mihomo 内核**：`${{ inputs.preinstall_meta_core }}`
-            - **已导出本次自选配置**：见附件 `diffconfig.txt`（可直接复制回 `configs/x86_64.config` 长期复用）
+            - **默认皮肤**：Argon（含 `luci-app-argon-config`），已自动预置 Mihomo 兼容版内核
+            - **已导出本次自选配置**：见附件 `diffconfig.txt`
 
             ### 写盘建议
             - **UEFI 启动（推荐）**：下载 `*-generic-squashfs-combined-efi.img.gz`

@@ -7,9 +7,9 @@
 1. **云端预置丰富插件池**：
    - 包含 ImmortalWrt 官方全量中文插件生态（HomeProxy、Docker、Samba4、Alist、Aria2、qBittorrent、SmartDNS、DDNS-Go、ZeroTier、Tailscale、Frp、TTYD、DiskMan 等）
    - 额外预拉取精选第三方热门插件：**OpenClash**、**Nikki**、**PassWall 1 & 2**、**Lucky（大吉）**、**MosDNS v5**，以及 **Argon / Proton2025 / KuCat** 高颜值皮肤
-2. **编译前两种自选插件方式（任选其一或叠加）**：
-   - **可视化菜单自选（推荐，默认开启）**：在 `Run workflow` 保持 `interactive_menuconfig = true`，云端会自动开启一个网页/SSH 终端（`tmate`），连进去执行 `cd openwrt && make menuconfig`，像本地一样自由勾选/取消任何插件和皮肤，保存退出后自动继续编译；编译完还会把你勾选的配置导出为 `diffconfig.txt`。
-   - **免终端快捷勾选**：关闭 `interactive_menuconfig`，直接在 `Run workflow` 页面勾选快捷开关（Docker、Lucky、PassWall、Tailscale）或在 `extra_packages` 框填入任意包名（空格分隔，如 `luci-theme-proton2025 luci-app-nikki luci-app-mosdns`）。
+2. **编译前自由选插件**：
+   - 触发编译时只需关注 4 个精简选项：版本（`v25.12.2`）、旁路由 IP（`192.168.2.3`）、主路由网关（`192.168.2.1`）、以及是否开启 `interactive_menuconfig`（默认开启）。
+   - 开启后云端会暂停并给出一个网页/SSH 终端（`tmate`），连进去执行 `cd openwrt && make menuconfig` 即可自由勾选/取消任意插件和皮肤；如果不勾选则直接按默认配置一键编译。编译完会自动导出 `diffconfig.txt` 方便以后复用。
 3. **开箱即用旁路由预设**：
    - 后台管理 IP：`192.168.2.3`，默认主路由网关：`192.168.2.1`（触发时可改）
    - 自动关闭 LAN DHCPv4/DHCPv6/RA、开启 LAN 区域 IP 动态伪装（`masq=1`）
