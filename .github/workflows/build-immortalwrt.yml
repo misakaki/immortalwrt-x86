@@ -1,0 +1,243 @@
+name: Build ImmortalWrt x86_64 (Bypass Router)
+
+on:
+  workflow_dispatch:
+    inputs:
+      immortalwrt_ref:
+        description: 'ImmortalWrt 分支或版本标签 (如 v25.12.2 或 openwrt-25.12)'
+        required: true
+        default: 'v25.12.2'
+        type: string
+      lan_ip:
+        description: '旁路由后台管理 IP'
+        required: true
+        default: '192.168.2.3'
+        type: string
+      gateway_ip:
+        description: '主路由网关 IP'
+        required: true
+        default: '192.168.2.1'
+        type: string
+      interactive_menuconfig:
+        description: '【推荐】编译前暂停并开启网页/SSH终端，让你进入 make menuconfig 自由勾选任意插件'
+        required: true
+        default: true
+        type: boolean
+      preinstall_meta_core:
+        description: '预置 Mihomo (Clash Meta) 兼容版内核到固件中'
+        required: true
+        default: true
+        type: boolean
+      enable_docker:
+        description: '快捷加装：Docker + Dockerman (会自动将分区扩大到 1024MB)'
+        required: true
+        default: false
+        type: boolean
+      enable_lucky:
+        description: '快捷加装：Lucky 大吉 (反代/SSL/DDNS/STUN内网穿透)'
+        required: true
+        default: false
+        type: boolean
+      enable_passwall:
+        description: '快捷加装：PassWall (luci-app-passwall)'
+        required: true
+        default: false
+        type: boolean
+      enable_tailscale:
+        description: '快捷加装：Tailscale 内网穿透'
+        required: true
+        default: false
+        type: boolean
+      extra_packages:
+        description: '额外自选包名(空格分隔，如: luci-theme-proton2025 luci-app-nikki luci-app-mosdns)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free up runner disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison \
+            build-essential bzip2 ccache clang cmake cpio curl device-tree-compiler \
+            ecj fastjar flex gawk gettext git gnutls-dev gperf haveged help2man \
+            intltool jq lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev \
+            libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev \
+            libpython3-dev libreadline-dev libssl-dev libtool lld llvm lrzsz \
+            mkisofs msmtp nano ninja-build p7zip p7zip-full patch pkgconf \
+            python3 python3-pip python3-ply python3-docutils python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
+            uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Clone ImmortalWrt source
+        run: |
+          REF="${{ inputs.immortalwrt_ref }}"
+          echo "Cloning ImmortalWrt ref: ${REF}"
+          git clone --depth 1 --branch "${REF}" https://github.com/immortalwrt/immortalwrt.git openwrt
+
+      - name: Update and install feeds
+        working-directory: openwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Prepare cloud plugin pool & bypass router files
+        env:
+          LAN_IP: ${{ inputs.lan_ip }}
+          GATEWAY_IP: ${{ inputs.gateway_ip }}
+          PREINSTALL_META_CORE: ${{ inputs.preinstall_meta_core }}
+        run: |
+          sed -i 's/\r$//' scripts/customize.sh configs/x86_64.config
+          chmod +x scripts/customize.sh
+          ./scripts/customize.sh "${GITHUB_WORKSPACE}/openwrt" "${GITHUB_WORKSPACE}"
+          cd openwrt
+          ./scripts/feeds install -a
+
+      - name: Generate base configuration & apply quick toggles
+        working-directory: openwrt
+        env:
+          ENABLE_DOCKER: ${{ inputs.enable_docker }}
+          ENABLE_LUCKY: ${{ inputs.enable_lucky }}
+          ENABLE_PASSWALL: ${{ inputs.enable_passwall }}
+          ENABLE_TAILSCALE: ${{ inputs.enable_tailscale }}
+          EXTRA_PACKAGES: ${{ inputs.extra_packages }}
+        run: |
+          cp "${GITHUB_WORKSPACE}/configs/x86_64.config" .config
+
+          if [ "${ENABLE_DOCKER}" = "true" ]; then
+            echo ">>> 启用 Docker + Dockerman (Rootfs 扩大至 1024MB)"
+            sed -i 's/^CONFIG_TARGET_ROOTFS_PARTSIZE=.*/CONFIG_TARGET_ROOTFS_PARTSIZE=1024/' .config
+            echo "CONFIG_PACKAGE_docker=y" >> .config
+            echo "CONFIG_PACKAGE_dockerd=y" >> .config
+            echo "CONFIG_PACKAGE_docker-compose=y" >> .config
+            echo "CONFIG_PACKAGE_luci-app-dockerman=y" >> .config
+            echo "CONFIG_PACKAGE_luci-i18n-dockerman-zh-cn=y" >> .config
+          fi
+
+          if [ "${ENABLE_LUCKY}" = "true" ]; then
+            echo ">>> 启用 Lucky 大吉"
+            echo "CONFIG_PACKAGE_luci-app-lucky=y" >> .config
+            echo "CONFIG_PACKAGE_luci-i18n-lucky-zh-cn=y" >> .config
+          fi
+
+          if [ "${ENABLE_PASSWALL}" = "true" ]; then
+            echo ">>> 启用 PassWall"
+            echo "CONFIG_PACKAGE_luci-app-passwall=y" >> .config
+            echo "CONFIG_PACKAGE_luci-i18n-passwall-zh-cn=y" >> .config
+          fi
+
+          if [ "${ENABLE_TAILSCALE}" = "true" ]; then
+            echo ">>> 启用 Tailscale"
+            echo "CONFIG_PACKAGE_tailscale=y" >> .config
+            echo "CONFIG_PACKAGE_luci-app-tailscale=y" >> .config
+          fi
+
+          if [ -n "${EXTRA_PACKAGES}" ]; then
+            echo ">>> 追加自定义软件包: ${EXTRA_PACKAGES}"
+            for pkg in ${EXTRA_PACKAGES}; do
+              echo "CONFIG_PACKAGE_${pkg}=y" >> .config
+            done
+          fi
+
+          make defconfig
+
+      - name: Print interactive menuconfig instructions
+        if: ${{ inputs.interactive_menuconfig == true }}
+        run: |
+          cat << 'EOF'
+          ======================================================================
+          即将开启 tmate 交互式终端（最长等待 30 分钟）：
+          1. 复制下方日志中输出的 "web session" 网页链接（浏览器直接打开）或 "ssh ..." 命令连入。
+          2. 连入后执行：
+               cd openwrt && make menuconfig
+          3. 常用选插件位置：
+               - LuCI -> 3. Applications   （所有网页插件：OpenClash/Nikki/PassWall/Lucky/MosDNS/Docker/Alist等）
+               - LuCI -> 4. Themes         （所有皮肤：Argon/Proton2025/KuCat/Design等）
+             按空格键切换 [*] 选中 / [ ] 取消，选完后按 Tab 移到 <Save> 保存，再 <Exit> 退出。
+          4. 完成后输入以下任意一条命令即可立刻开始云端编译：
+               touch /tmp/continue
+             或直接输入 exit 退出终端。
+          ======================================================================
+          EOF
+
+      - name: Interactive plugin selection (tmate -> make menuconfig)
+        if: ${{ inputs.interactive_menuconfig == true }}
+        uses: mxschmitt/action-tmate@v3
+        timeout-minutes: 30
+
+      - name: Refresh defconfig & export selected diffconfig
+        working-directory: openwrt
+        run: |
+          make defconfig
+          ./scripts/diffconfig.sh > "${GITHUB_WORKSPACE}/selected-diffconfig.txt"
+          echo "=== Key packages verification ==="
+          grep -E "CONFIG_PACKAGE_(luci-theme-|luci-app-openclash|luci-app-nikki|luci-app-passwall|luci-app-lucky|luci-app-mosdns|luci-app-dockerman|luci-app-samba4|luci-app-ttyd|luci-app-diskman|dnsmasq-full)=" .config || true
+
+      - name: Download source packages
+        working-directory: openwrt
+        run: |
+          make download -j8
+          find dl -size -1024c -exec ls -l {} \;
+          find dl -size -1024c -exec rm -f {} \;
+
+      - name: Compile ImmortalWrt firmware
+        working-directory: openwrt
+        run: |
+          echo "Compiling with $(nproc) threads..."
+          make -j$(nproc) || make -j1 V=s
+
+      - name: Organize output firmware & checksums
+        run: |
+          mkdir -p "${GITHUB_WORKSPACE}/output"
+          cp -a openwrt/bin/targets/x86/64/*.img.gz "${GITHUB_WORKSPACE}/output/" || true
+          cp -a openwrt/bin/targets/x86/64/sha256sums "${GITHUB_WORKSPACE}/output/" || true
+          cp -a openwrt/.config "${GITHUB_WORKSPACE}/output/build.config"
+          cp -a "${GITHUB_WORKSPACE}/selected-diffconfig.txt" "${GITHUB_WORKSPACE}/output/diffconfig.txt" || true
+          ls -lh "${GITHUB_WORKSPACE}/output"
+
+      - name: Upload firmware as GitHub Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ImmortalWrt-${{ inputs.immortalwrt_ref }}-x86_64-bypass
+          path: output/
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: immortalwrt-${{ inputs.immortalwrt_ref }}-${{ github.run_number }}
+          name: ImmortalWrt ${{ inputs.immortalwrt_ref }} x86_64 旁路由固件 (#${{ github.run_number }})
+          body: |
+            ### 固件信息
+            - **底包版本**：ImmortalWrt `${{ inputs.immortalwrt_ref }}`
+            - **目标平台**：`x86_64`（支持 UEFI 与传统 Legacy BIOS 引导）
+            - **默认管理地址**：`http://${{ inputs.lan_ip }}`
+            - **默认主路由网关**：`${{ inputs.gateway_ip }}`（LAN DHCP 已关闭，LAN 区域已开启伪装）
+            - **默认皮肤**：Argon（含 `luci-app-argon-config`）
+            - **预置 Mihomo 内核**：`${{ inputs.preinstall_meta_core }}`
+            - **已导出本次自选配置**：见附件 `diffconfig.txt`（可直接复制回 `configs/x86_64.config` 长期复用）
+
+            ### 写盘建议
+            - **UEFI 启动（推荐）**：下载 `*-generic-squashfs-combined-efi.img.gz`
+            - **传统 BIOS 启动**：下载 `*-generic-squashfs-combined.img.gz`
+          files: output/*

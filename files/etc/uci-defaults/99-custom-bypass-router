@@ -1,0 +1,54 @@
+#!/bin/sh
+# 首次启动自动执行：配置为旁路由 (192.168.2.3) + Argon 主题 + 中文环境
+
+LAN_IP="__LAN_IP__"
+GATEWAY_IP="__GATEWAY_IP__"
+
+# 若未在编译时替换占位符，则使用默认值
+[ "$LAN_IP" = "__LAN_IP__" ] && LAN_IP="192.168.2.3"
+[ "$GATEWAY_IP" = "__GATEWAY_IP__" ] && GATEWAY_IP="192.168.2.1"
+
+# 1. 网络配置：固定旁路由 LAN IP、网关与上游 DNS
+uci set network.lan.proto='static'
+uci set network.lan.ipaddr="$LAN_IP"
+uci set network.lan.netmask='255.255.255.0'
+uci set network.lan.gateway="$GATEWAY_IP"
+uci -q delete network.lan.dns
+uci add_list network.lan.dns="$GATEWAY_IP"
+uci add_list network.lan.dns='223.5.5.5'
+uci add_list network.lan.dns='119.29.29.29'
+# 关闭 LAN 口 IPv6 分配以免与主路由冲突
+uci set network.lan.delegate='0'
+uci commit network
+
+# 2. DHCP 配置：旁路由默认关闭 DHCPv4 / DHCPv6 / RA，避免与主路由冲突
+uci set dhcp.lan.ignore='1'
+uci set dhcp.lan.dhcpv6='disabled'
+uci set dhcp.lan.ra='disabled'
+uci set dhcp.lan.ndp='disabled'
+uci commit dhcp
+
+# 3. 防火墙配置：为 LAN 区域开启 IP 动态伪装 (masquerade)，解决单臂旁路由回程路由问题
+for section in $(uci show firewall | grep "=zone" | cut -d'.' -f2 | cut -d'=' -f1); do
+    zone_name=$(uci -q get firewall."$section".name)
+    if [ "$zone_name" = "lan" ]; then
+        uci set firewall."$section".masq='1'
+        uci set firewall."$section".mtu_fix='1'
+    fi
+done
+uci commit firewall
+
+# 4. 系统主机名与时区
+uci set system.@system[0].hostname='ImmortalWrt-Bypass'
+uci set system.@system[0].zonename='Asia/Shanghai'
+uci set system.@system[0].timezone='CST-8'
+uci commit system
+
+# 5. LuCI 界面默认使用中文 + Argon 主题
+uci set luci.main.lang='zh_cn'
+if [ -d /www/luci-static/argon ]; then
+    uci set luci.main.mediaurlbase='/luci-static/argon'
+fi
+uci commit luci
+
+exit 0
