@@ -58,6 +58,7 @@ jobs:
         env:
           LAN_IP: ${{ inputs.lan_ip }}
           GATEWAY_IP: ${{ inputs.gateway_ip }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p imagebuilder/packages
           cp -a files imagebuilder/files
@@ -69,7 +70,7 @@ jobs:
           chmod +x imagebuilder/files/etc/uci-defaults/99-custom-bypass-router
 
           # 下载最新版 OpenClash (.apk 适配 25.12)
-          OC_URL=$(curl -fsSL https://api.github.com/repos/vernesong/OpenClash/releases/latest \
+          OC_URL=$(curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" https://api.github.com/repos/vernesong/OpenClash/releases/latest \
             | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url' \
             | head -n 1)
           echo "Downloading OpenClash APK: ${OC_URL}"
@@ -77,7 +78,7 @@ jobs:
 
           # 预置最新 Mihomo (Clash Meta) x86_64 兼容版内核
           mkdir -p imagebuilder/files/etc/openclash/core
-          META_URL=$(curl -fsSL https://api.github.com/repos/MetaCubeX/mihomo/releases/latest \
+          META_URL=$(curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" https://api.github.com/repos/MetaCubeX/mihomo/releases/latest \
             | jq -r '.assets[] | select(.name | test("^mihomo-linux-amd64-compatible-v[0-9.]+\\.gz$")) | .browser_download_url' \
             | head -n 1)
           if [ -n "${META_URL}" ] && [ "${META_URL}" != "null" ]; then
