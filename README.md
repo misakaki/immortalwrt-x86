@@ -21,8 +21,12 @@
    打开仓库 **Settings → Actions → General → Workflow permissions**，勾选 **Read and write permissions** 并保存。
 2. **触发云编译**
    打开仓库 **Actions → Build ImmortalWrt x86_64 (Bypass Router) → Run workflow**，核对 `gateway_ip` 后直接点绿色按钮运行即可（如需在编译前用 `make menuconfig` 手动增减官方源插件，勾选 `interactive_menuconfig` 即可）。
-3. **下载写盘**
-   编译完成后在仓库右侧 **Releases** 下载：
-   - UEFI 启动（推荐）：`*-generic-squashfs-combined-efi.img.gz`
-   - 传统 BIOS 启动：`*-generic-squashfs-combined.img.gz`
-   写盘启动后访问 `http://192.168.2.3` 即可使用。
+3. **下载并导入 PVE**
+   编译完成后在仓库右侧 **Releases** 下载 `*-generic-squashfs-combined-efi.qcow2`（若 PVE 虚拟机用默认 SeaBIOS 则下 `*-generic-squashfs-combined.qcow2`）：
+   - 在 PVE 新建虚拟机（不挂光盘、删除默认硬盘、网卡选 **VirtIO**、选项里勾选 **QEMU Guest Agent**；如果选 OVMF/UEFI 记得关掉 Secure Boot）。
+   - 把镜像上传到 PVE 宿主机后执行（把 `100` 换成你的 VMID，`local-lvm` 换成你的存储池名）：
+     ```bash
+     qm importdisk 100 immortalwrt-*-generic-squashfs-combined-efi.qcow2 local-lvm
+     ```
+   - 在 PVE 虚拟机「硬件」里双击新导入的未挂载磁盘添加为 **VirtIO Block / SCSI**，并在「选项 → 引导顺序」中勾选该盘为第一启动项。
+   - 开机后访问 `http://192.168.2.3` 即可使用。

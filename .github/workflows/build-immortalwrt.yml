@@ -137,6 +137,7 @@ jobs:
         run: |
           mkdir -p "${GITHUB_WORKSPACE}/output"
           cp -a openwrt/bin/targets/x86/64/*.img.gz "${GITHUB_WORKSPACE}/output/" || true
+          cp -a openwrt/bin/targets/x86/64/*.qcow2 "${GITHUB_WORKSPACE}/output/" || true
           cp -a openwrt/bin/targets/x86/64/sha256sums "${GITHUB_WORKSPACE}/output/" || true
           cp -a openwrt/.config "${GITHUB_WORKSPACE}/output/build.config"
           cp -a "${GITHUB_WORKSPACE}/selected-diffconfig.txt" "${GITHUB_WORKSPACE}/output/diffconfig.txt" || true
@@ -163,7 +164,7 @@ jobs:
             - **默认皮肤**：Argon（含 `luci-app-argon-config`），已自动预置 Mihomo 兼容版内核
             - **已导出本次自选配置**：见附件 `diffconfig.txt`
 
-            ### 写盘建议
-            - **UEFI 启动（推荐）**：下载 `*-generic-squashfs-combined-efi.img.gz`
-            - **传统 BIOS 启动**：下载 `*-generic-squashfs-combined.img.gz`
+            ### PVE 导入与写盘建议
+            - **PVE 虚拟机（推荐）**：下载 `*-generic-squashfs-combined-efi.qcow2`（或 `*.img.gz` 解压），使用 `qm importdisk <VMID> <镜像文件> local-lvm` 导入；虚拟机建议开启 **QEMU Guest Agent**、选择 **VirtIO 网卡** 与 **OVMF (UEFI)**（若用 OVMF 请关闭 Secure Boot）。
+            - **传统 BIOS 启动**：下载 `*-generic-squashfs-combined.qcow2` 或 `*.img.gz`
           files: output/*
