@@ -1,12 +1,15 @@
 name: Build ImmortalWrt x86_64 (Bypass Router)
 
 on:
+  schedule:
+    # 每周日凌晨 04:00 (北京时间) 自动拉取上游最新正式版 + 最新 OpenClash/Mihomo 重新打包
+    - cron: '0 20 * * 6'
   workflow_dispatch:
     inputs:
       immortalwrt_version:
-        description: 'ImmortalWrt 发布版本号 (默认 25.12.2)'
+        description: 'ImmortalWrt 版本号 (填 latest 自动追踪最新正式版，或指定如 25.12.2)'
         required: true
-        default: '25.12.2'
+        default: 'latest'
         type: string
       lan_ip:
         description: '旁路由管理 IP'
@@ -35,6 +38,35 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Resolve build parameters & latest upstream version
+        id: meta
+        env:
+          REQ_VER: ${{ inputs.immortalwrt_version || 'latest' }}
+          LAN_IP: ${{ inputs.lan_ip || '192.168.2.5' }}
+          GATEWAY_IP: ${{ inputs.gateway_ip || '192.168.2.1' }}
+          PARTSIZE: ${{ inputs.rootfs_size_mb || '512' }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${REQ_VER}" = "latest" ]; then
+            LATEST_TAG=$(curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+              https://api.github.com/repos/immortalwrt/immortalwrt/releases/latest \
+              | jq -r '.tag_name // empty')
+            VER="${LATEST_TAG#v}"
+            if [ -z "${VER}" ]; then
+              echo "::warning::未能解析最新 ImmortalWrt 标签，回退到 25.12.2"
+              VER="25.12.2"
+            fi
+          else
+            VER="${REQ_VER#v}"
+          fi
+
+          echo "Resolved ImmortalWrt version: ${VER}"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "lan_ip=${LAN_IP}" >> "$GITHUB_OUTPUT"
+          echo "gateway_ip=${GATEWAY_IP}" >> "$GITHUB_OUTPUT"
+          echo "partsize=${PARTSIZE}" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(TZ=Asia/Shanghai date +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
       - name: Install ImageBuilder dependencies
         env:
           DEBIAN_FRONTEND: noninteractive
@@ -46,7 +78,7 @@ jobs:
 
       - name: Download ImmortalWrt ImageBuilder
         env:
-          VER: ${{ inputs.immortalwrt_version }}
+          VER: ${{ steps.meta.outputs.version }}
         run: |
           URL="https://downloads.immortalwrt.org/releases/${VER}/targets/x86/64/immortalwrt-imagebuilder-${VER}-x86-64.Linux-x86_64.tar.zst"
           echo "Downloading: ${URL}"
@@ -55,9 +87,10 @@ jobs:
           mv immortalwrt-imagebuilder-${VER}-x86-64.Linux-x86_64 imagebuilder
 
       - name: Prepare OpenClash APK, Mihomo core & bypass router files
+        id: upstream
         env:
-          LAN_IP: ${{ inputs.lan_ip }}
-          GATEWAY_IP: ${{ inputs.gateway_ip }}
+          LAN_IP: ${{ steps.meta.outputs.lan_ip }}
+          GATEWAY_IP: ${{ steps.meta.outputs.gateway_ip }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p imagebuilder/packages
@@ -69,30 +102,32 @@ jobs:
           sed -i "s|__GATEWAY_IP__|${GATEWAY_IP}|g" imagebuilder/files/etc/uci-defaults/99-custom-bypass-router
           chmod +x imagebuilder/files/etc/uci-defaults/99-custom-bypass-router
 
-          # 下载最新版 OpenClash (.apk 适配 25.12)
-          OC_URL=$(curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" https://api.github.com/repos/vernesong/OpenClash/releases/latest \
-            | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url' \
-            | head -n 1)
-          echo "Downloading OpenClash APK: ${OC_URL}"
+          # 下载最新版 OpenClash (.apk 适配 25.12+)
+          OC_JSON=$(curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" https://api.github.com/repos/vernesong/OpenClash/releases/latest)
+          OC_TAG=$(echo "${OC_JSON}" | jq -r '.tag_name // "unknown"')
+          OC_URL=$(echo "${OC_JSON}" | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          echo "Downloading OpenClash ${OC_TAG}: ${OC_URL}"
           curl -fL --retry 3 "${OC_URL}" -o "imagebuilder/packages/$(basename "${OC_URL}")"
+          echo "openclash_version=${OC_TAG}" >> "$GITHUB_OUTPUT"
 
           # 预置最新 Mihomo (Clash Meta) x86_64 兼容版内核
           mkdir -p imagebuilder/files/etc/openclash/core
-          META_URL=$(curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" https://api.github.com/repos/MetaCubeX/mihomo/releases/latest \
-            | jq -r '.assets[] | select(.name | test("^mihomo-linux-amd64-compatible-v[0-9.]+\\.gz$")) | .browser_download_url' \
-            | head -n 1)
+          META_JSON=$(curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" https://api.github.com/repos/MetaCubeX/mihomo/releases/latest)
+          META_TAG=$(echo "${META_JSON}" | jq -r '.tag_name // "unknown"')
+          META_URL=$(echo "${META_JSON}" | jq -r '.assets[] | select(.name | test("^mihomo-linux-amd64-compatible-v[0-9.]+\\.gz$")) | .browser_download_url' | head -n 1)
           if [ -n "${META_URL}" ] && [ "${META_URL}" != "null" ]; then
-            echo "Downloading Mihomo core: ${META_URL}"
+            echo "Downloading Mihomo ${META_TAG}: ${META_URL}"
             curl -fL --retry 3 "${META_URL}" -o /tmp/clash_meta.gz
             gzip -dc /tmp/clash_meta.gz > imagebuilder/files/etc/openclash/core/clash_meta
             chmod +x imagebuilder/files/etc/openclash/core/clash_meta
             rm -f /tmp/clash_meta.gz
           fi
+          echo "mihomo_version=${META_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Build firmware images with ImageBuilder
         working-directory: imagebuilder
         env:
-          PARTSIZE: ${{ inputs.rootfs_size_mb }}
+          PARTSIZE: ${{ steps.meta.outputs.partsize }}
         run: |
           # 关闭用不到的虚拟磁盘/光盘格式，只保留核心镜像，大幅提速
           sed -i 's/^CONFIG_ISO_IMAGES=y/# CONFIG_ISO_IMAGES is not set/' .config
@@ -148,25 +183,27 @@ jobs:
       - name: Upload firmware as GitHub Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ImmortalWrt-${{ inputs.immortalwrt_version }}-x86_64-bypass
+          name: ImmortalWrt-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.build_date }}-x86_64
           path: output/
           retention-days: 14
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: immortalwrt-${{ inputs.immortalwrt_version }}-${{ github.run_number }}
-          name: ImmortalWrt ${{ inputs.immortalwrt_version }} x86_64 PVE旁路由固件 (#${{ github.run_number }})
+          tag_name: immortalwrt-${{ steps.meta.outputs.version }}-${{ steps.meta.outputs.build_date }}-${{ github.run_number }}
+          name: ImmortalWrt ${{ steps.meta.outputs.version }} x86_64 PVE旁路由固件 (${{ steps.meta.outputs.build_date }})
           body: |
-            ### 固件信息
-            - **底包版本**：ImmortalWrt `${{ inputs.immortalwrt_version }}`（官方 ImageBuilder 极速打包）
-            - **目标平台**：`x86_64`（已内置 PVE `qemu-ga` 与 VirtIO 驱动）
-            - **默认管理地址**：`http://${{ inputs.lan_ip }}`
-            - **默认主路由网关**：`${{ inputs.gateway_ip }}`（LAN DHCP 已关闭，LAN 区域已开启伪装）
-            - **默认皮肤**：Argon（含 `luci-app-argon-config`）+ 简体中文
-            - **已预装**：OpenClash（含最新 Mihomo 兼容版内核）、TTYD、DiskMan、Samba4、文件管理、DDNS、UPnP、WoL、SQM、常用网卡与 USB/硬盘文件系统
+            ### 上游组件版本（每周日自动同步）
+            - **ImmortalWrt**：`${{ steps.meta.outputs.version }}`（官方 ImageBuilder 极速打包）
+            - **OpenClash**：`${{ steps.upstream.outputs.openclash_version }}`
+            - **Mihomo (Clash Meta) 内核**：`${{ steps.upstream.outputs.mihomo_version }}`（`amd64-compatible`）
+
+            ### 预设旁路由配置
+            - **管理地址**：`http://${{ steps.meta.outputs.lan_ip }}` / **网关**：`${{ steps.meta.outputs.gateway_ip }}`
+            - **旁路由调优**：关闭 LAN DHCP/RA/odhcpd、关闭 `flow_offloading`、开启 LAN 伪装、`nf_conntrack_max=131072`、`enable_redirect_dns=2`、`bypass_gateway_compatible=1`、`china_ip_route=1`
+            - **默认界面**：简体中文 + Argon 磨砂主题
 
             ### PVE 导入建议
-            - **UEFI (OVMF，注意关闭 Secure Boot)**：下载 `*-generic-squashfs-combined-efi.qcow2`
-            - **传统 BIOS (SeaBIOS)**：下载 `*-generic-squashfs-combined.qcow2`
+            - **传统 BIOS (SeaBIOS，推荐)**：下载 `*-generic-squashfs-combined.qcow2`
+            - **UEFI (OVMF，需关闭 Secure Boot)**：下载 `*-generic-squashfs-combined-efi.qcow2`
           files: output/*

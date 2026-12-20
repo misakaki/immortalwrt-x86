@@ -1,54 +1,106 @@
 #!/bin/sh
-# 首次启动自动执行：配置为旁路由 (192.168.2.3) + Argon 主题 + 中文环境
+# 首次启动自动执行：PVE 旁路由 (192.168.2.5) + OpenClash 官方最佳实践 + Argon 中文
 
 LAN_IP="__LAN_IP__"
 GATEWAY_IP="__GATEWAY_IP__"
 
-# 若未在编译时替换占位符，则使用默认值
-[ "$LAN_IP" = "__LAN_IP__" ] && LAN_IP="192.168.2.3"
+[ "$LAN_IP" = "__LAN_IP__" ] && LAN_IP="192.168.2.5"
 [ "$GATEWAY_IP" = "__GATEWAY_IP__" ] && GATEWAY_IP="192.168.2.1"
 
-# 1. 网络配置：固定旁路由 LAN IP、网关与上游 DNS
+# 1. 网络配置：固定旁路由 LAN IP、网关与上游 DNS，移除多余 ULA IPv6 前缀
 uci set network.lan.proto='static'
 uci set network.lan.ipaddr="$LAN_IP"
 uci set network.lan.netmask='255.255.255.0'
 uci set network.lan.gateway="$GATEWAY_IP"
+uci -q delete network.lan.ip6assign
 uci -q delete network.lan.dns
 uci add_list network.lan.dns="$GATEWAY_IP"
 uci add_list network.lan.dns='223.5.5.5'
 uci add_list network.lan.dns='119.29.29.29'
-# 关闭 LAN 口 IPv6 分配以免与主路由冲突
 uci set network.lan.delegate='0'
 uci commit network
 
-# 2. DHCP 配置：旁路由默认关闭 DHCPv4 / DHCPv6 / RA，避免与主路由冲突
+# 2. DHCP & Dnsmasq：关闭 LAN DHCPv4/v6/RA 与 odhcpd，关闭重绑定保护、加大缓存
 uci set dhcp.lan.ignore='1'
 uci set dhcp.lan.dhcpv6='disabled'
 uci set dhcp.lan.ra='disabled'
 uci set dhcp.lan.ndp='disabled'
+uci set dhcp.@dnsmasq[0].rebind_protection='0'
+uci set dhcp.@dnsmasq[0].cachesize='4096'
 uci commit dhcp
+/etc/init.d/odhcpd disable 2>/dev/null || true
 
-# 3. 防火墙配置：为 LAN 区域开启 IP 动态伪装 (masquerade)，解决单臂旁路由回程路由问题
+# 3. 防火墙：针对 OpenClash 旁路由关闭流量分载，开启 LAN 全放行 + 动态伪装 + MSS 钳制
+uci set firewall.@defaults[0].syn_flood='0'
+uci set firewall.@defaults[0].input='ACCEPT'
+uci set firewall.@defaults[0].output='ACCEPT'
+uci set firewall.@defaults[0].forward='ACCEPT'
+uci set firewall.@defaults[0].flow_offloading='0'
+uci set firewall.@defaults[0].flow_offloading_hw='0'
 for section in $(uci show firewall | grep "=zone" | cut -d'.' -f2 | cut -d'=' -f1); do
     zone_name=$(uci -q get firewall."$section".name)
     if [ "$zone_name" = "lan" ]; then
+        uci set firewall."$section".input='ACCEPT'
+        uci set firewall."$section".output='ACCEPT'
+        uci set firewall."$section".forward='ACCEPT'
         uci set firewall."$section".masq='1'
         uci set firewall."$section".mtu_fix='1'
     fi
 done
 uci commit firewall
 
-# 4. 系统主机名与时区
+# 4. 内核连接跟踪上限（按 OpenClash 官方实测保持系统默认 cubic）
+mkdir -p /etc/sysctl.d
+cat > /etc/sysctl.d/99-bypass-tune.conf << 'EOF'
+net.netfilter.nf_conntrack_max = 131072
+EOF
+
+# 5. OpenClash 旁路由默认优化（按官方 openclash-user-guide 最佳实践）
+mkdir -p /etc/crontabs
+touch /etc/crontabs/root
+if uci -q get openclash.config >/dev/null 2>&1; then
+    uci set openclash.config.enable_meta_core='1'
+    uci set openclash.config.en_mode='fake-ip'
+    uci set openclash.config.enable_redirect_dns='2'
+    uci set openclash.config.bypass_gateway_compatible='1'
+    uci set openclash.config.china_ip_route='1'
+    uci set openclash.config.store_fakeip='1'
+    uci set openclash.config.enable_tcp_concurrent='1'
+    uci set openclash.config.enable_unified_delay='1'
+    uci set openclash.config.find_process_mode='off'
+    uci set openclash.config.geo_auto_update='1'
+    uci set openclash.config.geo_update_week_time='1'
+    uci set openclash.config.geo_update_day_time='4'
+    uci set openclash.config.geosite_auto_update='1'
+    uci set openclash.config.geosite_update_week_time='1'
+    uci set openclash.config.geosite_update_day_time='4'
+    uci set openclash.config.chnr_auto_update='1'
+    uci set openclash.config.chnr_update_week_time='1'
+    uci set openclash.config.chnr_update_day_time='4'
+    uci commit openclash
+fi
+
+# 6. 系统主机名、时区与日志缓冲
 uci set system.@system[0].hostname='ImmortalWrt-Bypass'
 uci set system.@system[0].zonename='Asia/Shanghai'
 uci set system.@system[0].timezone='CST-8'
+uci set system.@system[0].log_size='64'
 uci commit system
 
-# 5. LuCI 界面默认使用中文 + Argon 主题
+# 7. LuCI 简体中文 + Argon 磨砂质感主题
 uci set luci.main.lang='zh_cn'
 if [ -d /www/luci-static/argon ]; then
     uci set luci.main.mediaurlbase='/luci-static/argon'
 fi
 uci commit luci
+
+if uci -q get argon.@global[0] >/dev/null 2>&1; then
+    uci set argon.@global[0].mode='normal'
+    uci set argon.@global[0].blur='10'
+    uci set argon.@global[0].blur_dark='10'
+    uci set argon.@global[0].transparency='0.5'
+    uci set argon.@global[0].transparency_dark='0.5'
+    uci commit argon
+fi
 
 exit 0
